@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Dwell</title>
+<link rel="stylesheet" href="popup.css">
+<script src="popup.js" defer></script>
+</head>
+<body>
+<svg hidden>
+  <symbol id="i-eye" viewBox="0 0 16 16"><path d="M1.5 8S3.9 3.5 8 3.5 14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8Z"/><circle cx="8" cy="8" r="2"/></symbol>
+  <symbol id="i-eyeoff" viewBox="0 0 16 16"><path d="M1.5 8S3.9 3.5 8 3.5 14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8Z"/><circle cx="8" cy="8" r="2"/><path d="M2.5 13.5l11-11"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 4.8V8l2.3 1.4"/></symbol>
+  <symbol id="i-erase" viewBox="0 0 16 16"><path d="M2.5 4.5h11M6.3 4.5V3h3.4v1.5M4 4.5l.7 8.5h6.6l.7-8.5"/></symbol>
+</svg>
+
+<main id="app" data-state="loading" aria-live="polite">
+  <header>
+    <img id="fav" alt="" width="16" height="16" hidden>
+    <h1 id="host"></h1>
+  </header>
+
+  <!-- tracked: the site's time -->
+  <section id="tracked">
+    <p class="hero"><span id="today">&nbsp;</span> <small>today</small></p>
+    <p class="body" id="lead">&nbsp;</p>
+
+    <div class="rowlabel"><span>This week</span><span id="weektot"></span></div>
+    <div class="week" id="week" role="img"></div>
+
+    <div class="zone">
+      <div class="rowlabel">
+        <span>Daily limit</span>
+        <span class="left" id="limitnote" hidden>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5"/><path id="pie"/></svg>
+          <span id="limittext"></span>
+        </span>
+      </div>
+      <div class="seg" id="limit" role="group" aria-label="Daily limit"></div>
+    </div>
+
+    <nav class="zone rows">
+      <button class="row" id="untrack"><svg><use href="#i-eyeoff"/></svg>Don't track this site</button>
+      <button class="row open"><svg><use href="#i-clock"/></svg>Open Dwell</button>
+    </nav>
+  </section>
+
+  <!-- untracked -->
+  <section id="untracked">
+    <p class="hero">Not tracked</p>
+    <p class="body" id="untext"></p>
+    <nav class="zone rows">
+      <button class="row" id="track"><svg><use href="#i-eye"/></svg>Track this site again</button>
+      <button class="row" id="forget-ask"><svg><use href="#i-erase"/></svg>Forget past visits</button>
+      <div class="confirm" id="confirm" hidden>
+        <p id="confirmtext"></p>
+        <div class="pair">
+          <button class="pill danger" id="forget-yes">Forget visits</button>
+          <button class="pill" id="forget-no">Keep them</button>
+        </div>
+      </div>
+      <button class="row open"><svg><use href="#i-clock"/></svg>Open Dwell</button>
+    </nav>
+  </section>
+
+  <!-- not a website, or the helper is not answering -->
+  <section id="message">
+    <p class="body" id="msgtext"></p>
+    <nav class="zone rows" id="msgrows">
+      <button class="row open"><svg><use href="#i-clock"/></svg>Open Dwell</button>
+    </nav>
+  </section>
+
+  <p class="status" id="status" role="status"></p>
+</main>
+</body>
+</html>

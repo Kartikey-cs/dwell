@@ -1,0 +1,34 @@
+// Built into every program through tracker.rc, viewer.rc and web.rc, which name the program first.
+// The icon shows on the taskbar, the title bar, in Explorer and on the limit notifications;
+// dwell.ico has every Windows size from 16 to 256 pixels. The version block gives Task Manager,
+// Settings and Explorer the program's name, instead of its bare file name.
+#include <winver.h>
+
+#define DWELL_VERSION 1,0,0,0
+#define DWELL_VERSION_S "1.0.0"
+
+1 ICON "dwell.ico"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION DWELL_VERSION
+PRODUCTVERSION DWELL_VERSION
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+	BLOCK "StringFileInfo"
+	BEGIN
+		BLOCK "040904B0"
+		BEGIN
+			VALUE "FileDescription", DWELL_DESC
+			VALUE "FileVersion", DWELL_VERSION_S
+			VALUE "InternalName", DWELL_FILE
+			VALUE "OriginalFilename", DWELL_FILE
+			VALUE "ProductName", "Dwell"
+			VALUE "ProductVersion", DWELL_VERSION_S
+		END
+	END
+	BLOCK "VarFileInfo"
+	BEGIN
+		VALUE "Translation", 0x409, 1200
+	END
+END

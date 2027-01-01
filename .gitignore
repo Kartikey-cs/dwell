@@ -1,0 +1,19 @@
+# build output
+build/
+.dist/
+*.exe
+
+# your own data, if a copy ends up here
+*.db
+*.db-journal
+*.log
+*.log.1
+dwell.web.json
+
+# Python's compiled cache
+__pycache__/
+
+# the listening page used to choose the sounds; not part of the app
+sound-samples/
+
+

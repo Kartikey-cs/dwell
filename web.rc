@@ -1,0 +1,3 @@
+#define DWELL_DESC "Dwell site helper"
+#define DWELL_FILE "dwell-web.exe"
+#include "dwell.rc"

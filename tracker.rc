@@ -1,0 +1,4 @@
+// Dwell-Tracker.exe: the name Task Manager shows in Startup apps and Processes.
+#define DWELL_DESC "Dwell-Tracker"
+#define DWELL_FILE "Dwell-Tracker.exe"
+#include "dwell.rc"

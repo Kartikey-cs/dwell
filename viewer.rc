@@ -1,0 +1,3 @@
+#define DWELL_DESC "Dwell"
+#define DWELL_FILE "viewer.exe"
+#include "dwell.rc"

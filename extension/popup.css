@@ -1,0 +1,212 @@
+/* The Dwell page's materials: paper and ink browns (G · Weekly review), dusk a few steps darker.
+   Three type sizes only: 34 for the one figure, 13 for text, 11 for captions. */
+:root {
+  --bg: #FDFBD4;
+  --panel: #F6EDBE;
+  --ink: #38240D;
+  --mute: #713600;
+  --acc: #C05800;
+  --line: #D9CF8A;
+  --line2: #EFE6B0;
+  --dim: #8C6A3F;
+  --bar: #B99C6B;
+  color-scheme: light;
+}
+:root.dusk {
+  --bg: #564230;
+  --panel: #4B3927;
+  --ink: #FBF3D0;
+  --mute: #E0CEA6;
+  --acc: #F0A35E;
+  --line: #75603F;
+  --line2: #624C37;
+  --dim: #B8A27F;
+  --bar: #9C8461;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  width: 280px;
+  background: var(--bg);
+  color: var(--ink);
+  font: 13px/1.45 "Segoe UI", system-ui, sans-serif;
+}
+main { padding: 14px 16px 10px; }
+p { margin: 0; }
+svg { flex: none; }
+body > svg { display: none; } /* the icon sprite */
+
+header { display: flex; align-items: center; gap: 7px; min-height: 18px; }
+header img { flex: none; border-radius: 3px; }
+h1 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* one section shows at a time */
+#tracked, #untracked, #message { display: none; }
+main[data-state="loading"] #tracked,
+main[data-state="tracked"] #tracked { display: block; }
+main[data-state="untracked"] #untracked { display: block; }
+main[data-state="message"] #message { display: block; }
+main[data-state="loading"] #tracked { visibility: hidden; }
+
+/* the one figure, set like the numbers on Dwell's own pages */
+.hero {
+  margin-top: 10px;
+  font: 600 34px/1 Bahnschrift, "Segoe UI", sans-serif;
+  font-stretch: semi-condensed;
+  letter-spacing: -0.3px;
+}
+.hero small {
+  font: 13px "Segoe UI", system-ui, sans-serif;
+  letter-spacing: 0;
+  color: var(--mute);
+}
+.body { margin-top: 5px; color: var(--mute); }
+#message .body { margin-top: 8px; }
+.nowrap { white-space: nowrap; }
+
+/* a label with its figure on the right */
+.rowlabel {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 16px;
+  color: var(--mute);
+}
+.rowlabel > span:last-child { color: var(--ink); font-variant-numeric: tabular-nums; }
+
+/* this week, Monday to Sunday; today in the accent */
+.week {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+  margin-top: 6px;
+}
+.day { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.day .col {
+  position: relative;
+  width: 100%;
+  height: 30px;
+  border-bottom: 1px solid var(--line);
+}
+.day .fill {
+  position: absolute;
+  left: 26%;
+  right: 26%;
+  bottom: 0;
+  border-radius: 2px 2px 0 0;
+  background: var(--bar);
+  transform-origin: bottom;
+  animation: grow 380ms cubic-bezier(.2, .7, .2, 1) both;
+  animation-delay: calc(var(--i) * 30ms);
+}
+.day.today .fill { background: var(--acc); }
+.day.future .col { border-bottom-style: dashed; }
+.day span { font-size: 11px; line-height: 1.2; color: var(--dim); }
+.day.today span { color: var(--ink); font-weight: 600; }
+@keyframes grow { from { transform: scaleY(0); } }
+@media (prefers-reduced-motion: reduce) { .day .fill { animation: none; } }
+
+/* zones are separated by a hairline, the way the viewer separates its panels */
+.zone { margin-top: 14px; padding-top: 2px; border-top: 1px solid var(--line); }
+.zone .rowlabel { margin-top: 10px; }
+
+/* limit: how much is left, with the same clock face as beside app names in Dwell */
+.left { display: inline-flex; align-items: center; gap: 5px; }
+.left[hidden] { display: none; }
+.left svg { width: 13px; height: 13px; align-self: center; }
+.left circle { fill: none; stroke: currentColor; stroke-width: 1.4; }
+.left path { fill: currentColor; }
+.rowlabel > .left.over { color: var(--acc); font-weight: 600; }
+
+/* a paper track with the chosen setting lifted onto the page */
+.seg {
+  display: flex;
+  gap: 2px;
+  margin-top: 7px;
+  padding: 2px;
+  background: var(--panel);
+  border-radius: 7px;
+}
+.seg button {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 0;
+  font: inherit;
+  font-size: 12px;
+  color: var(--mute);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.seg button:hover { color: var(--ink); }
+.seg button[aria-pressed="true"] {
+  color: var(--ink);
+  font-weight: 600;
+  background: var(--bg);
+  border-color: var(--line);
+}
+
+/* actions read like the viewer's right-click menu */
+.rows { padding-top: 6px; }
+.row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: calc(100% + 12px);
+  margin: 0 -6px;
+  padding: 6px;
+  font: inherit;
+  color: var(--ink);
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.row svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: var(--dim);
+  stroke-width: 1.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.row:hover { background: var(--line2); }
+.row:hover svg { stroke: var(--ink); }
+.row:active { background: var(--line); }
+.row[hidden] { display: none; }
+
+/* forgetting visits asks first */
+.confirm { margin: 2px 0 6px; padding: 8px 10px 10px; background: var(--panel); border-radius: 6px; }
+.confirm[hidden] { display: none; }
+.pair { display: flex; gap: 6px; margin-top: 8px; }
+.pill {
+  padding: 3px 10px;
+  font: inherit;
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  cursor: pointer;
+}
+.pill:hover { border-color: var(--dim); }
+.pill.danger { color: var(--bg); background: var(--acc); border-color: var(--acc); font-weight: 600; }
+.pill.danger:hover { filter: brightness(1.08); }
+
+button:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
+
+.status { margin: 6px 0 2px; font-size: 11px; color: var(--dim); }
+.status:empty { display: none; }

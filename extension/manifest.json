@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "Dwell",
+  "version": "1.1",
+  "description": "Tells Dwell which site is on screen: the host name of the active tab in the focused window, nothing else. Click it for your time on the site.",
+  "permissions": [
+    "tabs",
+    "nativeMessaging",
+    "favicon"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Dwell: your time on this site",
+    "default_icon": {
+      "16": "icons/16.png",
+      "32": "icons/32.png"
+    }
+  },
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "incognito": "not_allowed",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0FQCDgTnoBsve5wshWOA2Z0myNc3WYiwrfuXMgdvjZ+zBYYsOSItd74Lkr9W6FbfXPddjwnlgZgg7yT0w5KqOAdVJ2ynJaybCY0jjKk2c2Cf/Mzo26SU7YKpKcMc7+A3LuHpO0zEkZ6zJYO4xe1Hy6n5bHvSK+ixR+TUct5egWxpkBNSjIC0mDDg21vVpucz8IzdhRdYFZ5HmNO2aPpp1Q2ZRfovVwyEISWWIeqXjQP5PSpjvgwm4Gj3n/SHe85sii2QzDWZx9daN6BJVCccXUMjIrdiJfXQS4HYuw1PPoA3h698F+Rj4KK6A2qngRGly6ivO5M+//qZmIVbxZt97wIDAQAB"
+}
