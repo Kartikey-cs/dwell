@@ -21,7 +21,7 @@ add_executable(viewer WIN32 viewer.cpp sqlite3.c viewer.rc)
 target_compile_definitions(viewer PRIVATE
 	SQLITE_THREADSAFE=0 SQLITE_DEFAULT_MEMSTATUS=0 SQLITE_OMIT_LOAD_EXTENSION
 	SQLITE_OMIT_DEPRECATED SQLITE_OMIT_SHARED_CACHE SQLITE_OMIT_PROGRESS_CALLBACK SQLITE_DQS=0)
-target_link_libraries(viewer PRIVATE user32 d2d1 dwrite dwmapi advapi32 shell32 ole32 winmm)
+target_link_libraries(viewer PRIVATE user32 d2d1 dwrite dwmapi advapi32 shell32 ole32 winmm windowscodecs)
 
 if(MSVC)
 	set_property(TARGET viewer PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")

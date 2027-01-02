@@ -33,6 +33,7 @@
 //   right-click menu   an app's menu: kind, daily limit; starting at sign-in (dwell.h), sounds
 //   limit clocks       the clock beside a limited app
 //   list popovers      "Other", "more apps" and the Daily limits list
+//   share card         a card of the day or the week to post or send, copied or saved as an image
 //   input              mouse and keys, the window procedure, then WinMain
 
 #include <windows.h>
@@ -41,6 +42,7 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <d2d1.h>
+#include <wincodec.h>
 #include <dwrite.h>
 #include <math.h>
 #include <time.h>
@@ -112,7 +114,7 @@ static const float WIDE_AT = 1.6f;
 static const float PX = 1252; // side panel
 static const float PWD = 514;
 
-enum { F_HUGE, F_NUM, F_H2, F_LEAD, F_BODY, F_BODYB, F_S, F_SB, F_XS, F_N };
+enum { F_HUGE, F_NUM, F_H2, F_LEAD, F_BODY, F_BODYB, F_S, F_SB, F_XS, F_CARD, F_N };
 enum { V_TODAY, V_WEEK, V_APPS, V_YEAR, V_RANGE, NV };
 enum { NB = 9, OTHER = 8 }; // colour buckets: eight apps and Other
 
@@ -134,6 +136,7 @@ static const fdef fdefs[F_N] = {
 	{ L"Segoe UI", DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 14 },
 	{ L"Segoe UI", DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STRETCH_NORMAL, 14 },
 	{ L"Segoe UI", DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 13 },
+	{ L"Bahnschrift", DWRITE_FONT_WEIGHT_EXTRA_BOLD, DWRITE_FONT_STRETCH_CONDENSED, 104 }, // the share card's total
 };
 
 static const wchar_t *CATN[4] = { L"Work", L"Browsing", L"Media", L"Chat" };
@@ -243,9 +246,10 @@ static const float CALW = 798;
 
 // What is on top: the page, the calendar, a list popover, the right-click menu. Only the top
 // layer's controls and tips answer the pointer.
-enum { LY_PAGE, LY_CAL, LY_POP, LY_MENU };
+enum { LY_PAGE, LY_CAL, LY_POP, LY_MENU, LY_SHARE };
 static int layer; // the layer being drawn
 static bool pop_on, menu_on;
+static bool share_on; // the share card is open, over everything
 enum { POP_OTHER, POP_MORE, POP_SITES, POP_LIMITS }; // what the popover lists
 static int pop_kind, pop_from, pop_off;
 static float pop_bx; // the clock button's left edge, where the Limits list opens
@@ -264,7 +268,8 @@ static float tog_x, tog_y; // toggle centre in design units
 static HWND hw;
 static ID2D1Factory *d2;
 static IDWriteFactory *dw;
-static ID2D1HwndRenderTarget *rt;
+static ID2D1HwndRenderTarget *hrt; // the window's
+static ID2D1RenderTarget *rt; // what is being drawn on: the window, or an image of the share card
 static ID2D1SolidColorBrush *br;
 static ID2D1Layer *lay;
 static ID2D1Layer *rlay; // the reveal circle: charts push `lay` inside it, and a layer cannot be pushed twice
@@ -280,8 +285,9 @@ struct hit {
 	float x, y, w, h;
 	int layer;
 	int id; // 0 previous, 1 next, 2 dusk toggle, 3 date button, 4 export, 5 open the export's folder,
-		// 6 limits button, 7 close a popover, 10 + view a tab, 30/31 calendar month back/forward,
-		// 33/34 calendar date or range mode, 100 + 40 * grid + day a calendar day,
+		// 6 limits button, 7 close a popover, 8 share, 10 + view a tab, 30/31 calendar month back/forward,
+		// 33/34 calendar date or range mode, 35/36 share the day or the week, 37 copy the card, 38 save it,
+		// 39 close it, 100 + 40 * grid + day a calendar day,
 		// 200 + i a calendar shortcut, 299 the "Other" apps, MORE_HIT + k the apps from rank k on,
 		// MORE_HIT + 50 + k the sites from rank k on, MENU_HIT + i a menu item, MENU_HIT + 50 + j
 		// a submenu item, LIM_HIT + i a limit in the Limits list,
@@ -1891,7 +1897,7 @@ static void to_page(int px, int py, float *vx, float *vy)
 
 static int top_layer(void)
 {
-	return menu_on ? LY_MENU : pop_on ? LY_POP : cal_on ? LY_CAL : LY_PAGE;
+	return share_on ? LY_SHARE : menu_on ? LY_MENU : pop_on ? LY_POP : cal_on ? LY_CAL : LY_PAGE;
 }
 
 // The control under a window point, on the top layer; the calendar's own button also answers
@@ -2004,6 +2010,7 @@ static void header(float kp)
 		}
 		x += w + 24;
 	}
+	float tabs_end = x - 24;
 
 	draw_toggle(X0 + CW - 56, 31, kp);
 
@@ -2045,26 +2052,45 @@ static void header(float kp)
 	float dx = nx - 6 - dwid;
 	float px = dx - 6 - pw;
 	button(px, pw, pl, false, false, 0);
-	const wchar_t *el = L"Export";
-	float ew = tw(F_BODY, el) + 28 + 22;
+	// Export and Share drop their words when the buttons would reach the tabs (long range labels)
+	const wchar_t *el = L"Export", *sl = L"Share";
+	float lw0 = 40 + (npl > 0 ? 20 : 0);
+	bool words = px - 6 - (tw(F_BODY, el) + 50) - 6 - (tw(F_BODY, sl) + 50) - 6 - lw0 >= tabs_end + 24;
+	float ew = words ? tw(F_BODY, el) + 28 + 22 : 42;
 	float ex = px - 6 - ew;
 	button(ex, ew, NULL, false, false, 4);
 	line(ex + 21, 37, ex + 21, 48, INK, 1.6f); // an arrow down into a tray
 	line(ex + 17, 44, ex + 21, 48, INK, 1.6f);
 	line(ex + 25, 44, ex + 21, 48, INK, 1.6f);
 	line(ex + 14, 53, ex + 28, 53, INK, 1.6f);
-	txt(F_BODY, el, ex + 36, 28, ew - 36 - 12, 36, L_, INK);
+	if (words) {
+		txt(F_BODY, el, ex + 36, 28, ew - 36 - 12, 36, L_, INK);
+	}
 	add_tip(ex, 28, ew, 36, view == V_TODAY ? L"Save this day as a CSV file in Downloads"
 			: view == V_YEAR                ? L"Save this year as a CSV file in Downloads"
 			: view == V_RANGE               ? L"Save this range as a CSV file in Downloads"
 											: L"Save this week as a CSV file in Downloads");
+	// share: an arrow up out of an open box, the opposite of Export's arrow down into a tray
+	float sw = words ? tw(F_BODY, sl) + 28 + 22 : 42;
+	float sx = ex - 6 - sw;
+	button(sx, sw, NULL, false, share_on, 8);
+	line(sx + 21, 48, sx + 21, 36, INK, 1.6f);
+	line(sx + 17, 40, sx + 21, 36, INK, 1.6f);
+	line(sx + 25, 40, sx + 21, 36, INK, 1.6f);
+	line(sx + 15, 46, sx + 15, 53, INK, 1.6f);
+	line(sx + 15, 53, sx + 27, 53, INK, 1.6f);
+	line(sx + 27, 53, sx + 27, 46, INK, 1.6f);
+	if (words) {
+		txt(F_BODY, sl, sx + 36, 28, sw - 36 - 12, 36, L_, INK);
+	}
+	add_tip(sx, 28, sw, 36, L"A card of the day or the week, to post or send");
 	// the limits button: a clock, and how many limits are set
 	wchar_t lc[8] = L"";
 	if (npl > 0) {
 		swprintf(lc, 8, L"%d", npl);
 	}
 	float lw = 40 + (lc[0] ? tw(F_BODY, lc) + 6 : 0);
-	pop_bx = ex - 6 - lw;
+	pop_bx = sx - 6 - lw;
 	button(pop_bx, lw, NULL, false, pop_on && pop_kind == POP_LIMITS, 6);
 	pie(pop_bx + 20, 46, 7.5f, 0, INK);
 	line(pop_bx + 20, 46, pop_bx + 24, 48, INK, 1.3f);
@@ -4293,6 +4319,7 @@ static void draw_tip(void)
 static void draw_toast(void);
 static void draw_pop(void);
 static void draw_menu(void);
+static void draw_share(void);
 
 static void draw_page(float kp)
 {
@@ -4339,8 +4366,11 @@ static void draw_page(float kp)
 		draw_cal();
 	}
 	draw_pop();
-	draw_toast();
 	draw_menu();
+	draw_share();
+	layer = share_on ? LY_SHARE : LY_PAGE; // its "Open folder" answers over the card too
+	draw_toast();
+	layer = LY_PAGE;
 }
 
 static D2D1::Matrix3x2F page_tf(void)
@@ -4362,9 +4392,10 @@ static void paint(void)
 		rp.dpiY = 96;
 		D2D1_HWND_RENDER_TARGET_PROPERTIES hp = D2D1::HwndRenderTargetProperties(hw, D2D1::SizeU(rc.right, rc.bottom),
 			D2D1_PRESENT_OPTIONS_IMMEDIATELY);
-		if (FAILED(d2->CreateHwndRenderTarget(rp, hp, &rt))) {
+		if (FAILED(d2->CreateHwndRenderTarget(rp, hp, &hrt))) {
 			return;
 		}
+		rt = hrt;
 		rt->CreateSolidColorBrush(D2D1::ColorF(0), &br);
 		rt->CreateLayer(NULL, &lay);
 		rt->CreateLayer(NULL, &rlay);
@@ -4419,11 +4450,11 @@ static void paint(void)
 		br->Release();
 		lay->Release();
 		rlay->Release();
-		rt->Release();
+		hrt->Release();
 		br = NULL;
 		lay = NULL;
 		rlay = NULL;
-		rt = NULL;
+		rt = hrt = NULL;
 	}
 }
 
@@ -5337,6 +5368,413 @@ static void draw_pop(void)
 	layer = LY_PAGE;
 }
 
+// ---- share card ----
+// A card of the day or the week to post or send: the total, one chart, the top five apps and sites,
+// and Dwell's mark. 4:5, the shape feeds show whole. It opens over the page with its controls
+// beside it, so a screenshot of the card alone is clean; Copy and Save make the image at three
+// times the card's size. The card shows the Today or Weekly review figures, so opening it moves the
+// page behind it to that view, and closing it goes back.
+
+static int share_k; // 0 the day, 1 the week
+static int share_prev; // the view to go back to
+static const float SCW = 480, SCH = 600;
+static const float SHOT = 3; // image pixels per card unit
+static float share_cx, share_cy; // the card on the page
+
+// Dwell's icon, drawn, so it is sharp at any size: an ink tile, a cream dial, the hours so far in amber.
+static void dwell_mark(float x, float y, float s)
+{
+	fill(x, y, s, s, s * 0.2f, 0x38240D);
+	float cx = x + s / 2, cy = y + s / 2, r = s * 0.29f;
+	pie(cx, cy, r, 0.375, 0xE3934C);
+	br->SetColor(D2D1::ColorF(0xFDFBD4));
+	rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), r, r), br, s * 0.075f);
+	line(cx, cy, cx, cy - r * 0.78f, 0xFDFBD4, s * 0.06f);
+	line(cx, cy, cx + r * 0.5f, cy + r * 0.5f, 0xFDFBD4, s * 0.06f);
+}
+
+// The card, its top left corner at x, y. No hit areas: nothing on it answers the pointer.
+static void draw_card(float x, float y)
+{
+	const float M = 36, W = SCW - 2 * M;
+	wchar_t label[64], big[16], sub[96], b1[16], b2[16];
+	bool week = share_k == 1;
+	bool sofar = week ? off == 0 : doff == 0;
+	if (week) {
+		swprintf(label, 64, L"Week of %d %ls", wk_day, MON[wk_mon]);
+	} else if (doff == 0) {
+		swprintf(label, 64, L"Today, %ls %d %ls", DAYL[dwday], dmday, MON[dmon]);
+	} else {
+		swprintf(label, 64, L"%ls %d %ls %d", DAYL[dwday], dmday, MON[dmon], dyear + 1900);
+	}
+	dur(big, tot);
+	if (tot <= 0) {
+		wcscpy_s(sub, 96, L"No screen time recorded");
+	} else if (week) {
+		int used = 0; // days with screen time: days before Dwell was installed, or away, do not count
+		for (int i = 0; i < 7; i++) {
+			used += day[i] > 0;
+		}
+		dur(b1, tot / (used > 0 ? used : 1));
+		swprintf(sub, 96, used < nd ? L"of screen time, %ls a day on %d days" : L"of screen time, %ls a day", b1, used);
+	} else {
+		hm(b1, dfirst);
+		hm(b2, dlast);
+		swprintf(sub, 96, sofar ? L"of screen time so far, %ls to %ls" : L"of screen time, %ls to %ls", b1, b2);
+	}
+	txt(F_BODY, label, x + M, y + 30, W, 20, L_, MUTE);
+	txt(F_CARD, big, x + M - 3, y + 52, W, 104, L_, INK);
+	txt(F_BODY, sub, x + M, y + 158, W, 20, L_, INK);
+
+	// the chart: each hour of the day, or each day of the week, stacked by app
+	const float top_y = 212, base = 330;
+	float ck = base - top_y;
+	if (!week) {
+		float slot = W / 24;
+		fill(x + M, y + top_y, W, 1, 0, LINE2); // an hour of 60 minutes reaches this line
+		txt(F_XS, L"60 min", x + M + W - 60, y + top_y - 20, 60, 16, R_, MUTE);
+		for (int h = 0; h < 24; h++) {
+			float bx = x + M + h * slot + 3;
+			double hs = 0;
+			for (int b = 0; b < NB; b++) {
+				hs += hr[h][b];
+			}
+			if (hs > 0) {
+				stack_v(bx, y + base, slot - 6, hr[h], ck / 3600, 2);
+			} else {
+				fill(bx, y + base - 2, slot - 6, 2, 0, LINE2);
+			}
+			if (h % 6 == 0) {
+				swprintf(b1, 16, L"%02d:00", h);
+				txt(F_XS, b1, bx - 3, y + base + 8, 60, 18, L_, MUTE);
+			}
+		}
+	} else {
+		double dmax = 0;
+		for (int i = 0; i < 7; i++) {
+			dmax = day[i] > dmax ? day[i] : dmax;
+		}
+		float slot = W / 7, bw = slot - 22, k = dmax > 0 ? (float)((ck - 22) / dmax) : 0;
+		for (int i = 0; i < 7; i++) {
+			float bx = x + M + i * slot + 11;
+			bool now = off == 0 && i == nd - 1;
+			if (i >= nd) { // still to come
+				frame(bx, y + base - 14, bw, 14, 3, LINE2, 1);
+			} else if (day[i] > 0) {
+				float bh = stack_v(bx, y + base, bw, dayb[i], k, 3);
+				dur(b1, day[i]);
+				txt(F_XS, b1, bx - 11, y + base - bh - 20, slot, 16, C_, MUTE);
+			} else {
+				fill(bx, y + base - 2, bw, 2, 0, LINE2);
+			}
+			txt(now ? F_SB : F_S, DAYN[i], bx - 11, y + base + 8, slot, 18, C_, now ? INK : MUTE);
+		}
+	}
+	fill(x + M, y + base, W, 1, 0, LINE);
+
+	// the top five, apps and sites together, in their colours
+	const float ry = 378, rp = 32;
+	if (nord == 0 || tot <= 0) {
+		txt(F_BODY, week ? L"Nothing recorded this week." : L"Nothing recorded on this day.", x + M, y + ry, W, 20, L_, MUTE);
+	}
+	double vmax = nord > 0 ? pval(ord[0]) : 0;
+	for (int i = 0; i < nord && i < 5 && tot > 0; i++) {
+		int a = ord[i];
+		float yy = y + ry + i * rp;
+		double v = pval(a);
+		dur(b1, v);
+		float dw = tw(F_BODYB, b1);
+		txt(F_BODY, apps[a].name, x + M, yy, W - dw - 16, 20, L_, INK);
+		txt(F_BODYB, b1, x + M + W - dw - 4, yy, dw + 4, 20, R_, INK);
+		fill(x + M, yy + 23, W, 3, 1.5f, LINE2);
+		fill(x + M, yy + 23, vmax > 0 ? (float)(W * v / vmax) : 0, 3, 1.5f, bcol(bucket(a)));
+	}
+
+	// the mark
+	fill(x + M, y + SCH - 64, W, 1, 0, LINE2);
+	dwell_mark(x + M, y + SCH - 46, 22);
+	txt(F_SB, L"Dwell", x + M + 30, y + SCH - 47, 80, 24, L_, INK);
+}
+
+static void share_button(float x, float y, float w, const wchar_t *s, bool primary, bool on, int id)
+{
+	bool h = hov == id;
+	if (primary) {
+		fill(x, y, w, 40, 8, h ? ACC : INK);
+	} else if (on || h) {
+		fill(x, y, w, 40, 8, on ? LINE2 : HK[0]);
+	}
+	if (!primary) {
+		frame(x, y, w, 40, 8, on ? INK : LINE, 1);
+	}
+	txt(primary ? F_BODYB : F_BODY, s, x, y, w, 40, C_, primary ? BG : INK);
+	add_hit(x, y, w, 40, id);
+}
+
+static void draw_share(void)
+{
+	if (!share_on) {
+		return;
+	}
+	layer = LY_SHARE;
+	fill_a(0, 0, pagew, PAGE_H, 0, BG, 0.96f); // the page stays a hint: the card is the subject
+	const float GW = 220, GAP = 40;
+	share_cx = (pagew - (SCW + GAP + GW)) / 2;
+	share_cy = (PAGE_H - SCH) / 2;
+	float x = share_cx, y = share_cy;
+	fill_a(x - 3, y + 4, SCW + 6, SCH + 10, 18, 0x000000, 0.06f);
+	fill_a(x, y + 4, SCW, SCH + 2, 16, 0x000000, 0.09f);
+	fill(x, y, SCW, SCH, 16, BG);
+	frame(x, y, SCW, SCH, 16, LINE, 1);
+	draw_card(x, y);
+
+	float gx = x + SCW + GAP, gy = y + 24;
+	txt(F_H2, L"Share", gx, gy, GW, 30, L_, INK);
+	txt(F_S, L"Screenshot the card, or copy it", gx, gy + 32, GW, 20, L_, MUTE);
+	txt(F_S, L"as an image to paste anywhere.", gx, gy + 52, GW, 20, L_, MUTE);
+	share_button(gx, gy + 96, GW / 2 - 3, L"Day", false, share_k == 0, 35);
+	share_button(gx + GW / 2 + 3, gy + 96, GW / 2 - 3, L"Week", false, share_k == 1, 36);
+	share_button(gx, gy + 160, GW, L"Copy image", true, false, 37);
+	share_button(gx, gy + 208, GW, L"Save image", false, false, 38);
+	add_tip(gx, gy + 208, GW, 40, L"Save it as a PNG in Downloads");
+	bool hv = hov == 39;
+	const wchar_t *cl = L"Close";
+	float cw = tw(F_S, cl);
+	txt(F_S, cl, gx, gy + 266, cw + 4, 20, L_, hv ? INK : MUTE);
+	fill(gx, gy + 284, cw, 1, 0, hv ? INK : LINE);
+	add_hit(gx - 4, gy + 262, cw + 8, 28, 39);
+	txt(F_XS, L"Esc closes, Ctrl+C copies", gx + cw + 14, gy + 266, GW, 20, L_, MUTE);
+	layer = LY_PAGE;
+}
+
+// Open it on the day (0) or the week (1) around the chosen date, or switch it.
+static void share_open(int k)
+{
+	if (!share_on) {
+		share_prev = view;
+	}
+	share_on = true;
+	share_k = k;
+	pop_on = menu_on = cal_on = false;
+	int v = k ? V_WEEK : V_TODAY;
+	if (view != v) {
+		view = v;
+		reload();
+	}
+	hov = -1;
+	tipi = -1;
+	InvalidateRect(hw, NULL, FALSE);
+}
+
+static void share_close(void)
+{
+	share_on = false;
+	if (view != share_prev) {
+		view = share_prev;
+		reload();
+	}
+	hov = -1;
+	tipi = -1;
+	InvalidateRect(hw, NULL, FALSE);
+}
+
+// The card as a PNG in memory (a global block, the way the clipboard takes it), and as pixels for
+// the DIB format; NULL when something failed.
+static HGLOBAL share_png(IWICBitmap **pix)
+{
+	*pix = NULL;
+	CoInitializeEx(NULL, COINIT_APARTMENTTHREADED); // once is enough; later calls only count
+	IWICImagingFactory *wic = NULL;
+	if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)))) {
+		return NULL;
+	}
+	const UINT W = (UINT)(SCW * SHOT), H = (UINT)(SCH * SHOT);
+	IWICBitmap *bmp = NULL;
+	ID2D1RenderTarget *wrt = NULL;
+	HGLOBAL out = NULL;
+	D2D1_RENDER_TARGET_PROPERTIES rp = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+		D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96);
+	if (SUCCEEDED(wic->CreateBitmap(W, H, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &bmp))
+		&& SUCCEEDED(d2->CreateWicBitmapRenderTarget(bmp, rp, &wrt))) {
+		// draw with the image's target in place of the window's, then put the window's back
+		ID2D1RenderTarget *rt0 = rt;
+		ID2D1SolidColorBrush *br0 = br;
+		ID2D1Layer *lay0 = lay;
+		int nh0 = nh, ntip0 = ntip;
+		rt = wrt;
+		br = NULL;
+		lay = NULL;
+		bool ok = SUCCEEDED(rt->CreateSolidColorBrush(D2D1::ColorF(0), &br)) && SUCCEEDED(rt->CreateLayer(NULL, &lay));
+		if (ok) {
+			use_theme(dusk);
+			rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE); // no ClearType colour fringes
+			rt->BeginDraw();
+			rt->Clear(D2D1::ColorF(BG));
+			rt->SetTransform(D2D1::Matrix3x2F::Scale(SHOT, SHOT));
+			draw_card(0, 0);
+			ok = SUCCEEDED(rt->EndDraw());
+		}
+		if (br) {
+			br->Release();
+		}
+		if (lay) {
+			lay->Release();
+		}
+		rt = rt0;
+		br = br0;
+		lay = lay0;
+		nh = nh0;
+		ntip = ntip0;
+		IStream *st = NULL;
+		IWICBitmapEncoder *enc = NULL;
+		IWICBitmapFrameEncode *fr = NULL;
+		WICPixelFormatGUID pf = GUID_WICPixelFormat32bppBGRA; // the card is opaque: no premultiplying to undo
+		if (ok && SUCCEEDED(CreateStreamOnHGlobal(NULL, FALSE, &st))
+			&& SUCCEEDED(wic->CreateEncoder(GUID_ContainerFormatPng, NULL, &enc))
+			&& SUCCEEDED(enc->Initialize(st, WICBitmapEncoderNoCache)) && SUCCEEDED(enc->CreateNewFrame(&fr, NULL))
+			&& SUCCEEDED(fr->Initialize(NULL)) && SUCCEEDED(fr->SetSize(W, H)) && SUCCEEDED(fr->SetPixelFormat(&pf))
+			&& SUCCEEDED(fr->WriteSource(bmp, NULL)) && SUCCEEDED(fr->Commit()) && SUCCEEDED(enc->Commit())) {
+			GetHGlobalFromStream(st, &out);
+		}
+		if (fr) {
+			fr->Release();
+		}
+		if (enc) {
+			enc->Release();
+		}
+		if (st) {
+			if (!out) {
+				HGLOBAL g = NULL;
+				GetHGlobalFromStream(st, &g);
+				GlobalFree(g);
+			}
+			st->Release();
+		}
+		if (out) {
+			*pix = bmp;
+			bmp = NULL;
+		}
+	}
+	if (wrt) {
+		wrt->Release();
+	}
+	if (bmp) {
+		bmp->Release();
+	}
+	wic->Release();
+	return out;
+}
+
+// A 32-bit bottom-up DIB of the card's pixels, for apps that do not take PNG from the clipboard.
+static HGLOBAL share_dib(IWICBitmap *pix)
+{
+	UINT W, H;
+	if (FAILED(pix->GetSize(&W, &H))) {
+		return NULL;
+	}
+	UINT stride = W * 4;
+	HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, sizeof(BITMAPINFOHEADER) + (SIZE_T)stride * H);
+	BYTE *p = g ? (BYTE *)GlobalLock(g) : NULL;
+	if (!p) {
+		GlobalFree(g);
+		return NULL;
+	}
+	BITMAPINFOHEADER *bi = (BITMAPINFOHEADER *)p;
+	ZeroMemory(bi, sizeof(*bi));
+	bi->biSize = sizeof(*bi);
+	bi->biWidth = (LONG)W;
+	bi->biHeight = (LONG)H;
+	bi->biPlanes = 1;
+	bi->biBitCount = 32;
+	bi->biCompression = BI_RGB;
+	BYTE *px = p + sizeof(*bi);
+	bool ok = true;
+	for (UINT r = 0; r < H && ok; r++) {
+		WICRect rc = { 0, (INT)r, (INT)W, 1 };
+		ok = SUCCEEDED(pix->CopyPixels(&rc, stride, stride, px + (SIZE_T)(H - 1 - r) * stride));
+	}
+	GlobalUnlock(g);
+	if (!ok) {
+		GlobalFree(g);
+		return NULL;
+	}
+	return g;
+}
+
+static void share_toast(const wchar_t *s)
+{
+	wcscpy_s(toast_s, 200, s);
+	toast_on = true;
+	SetTimer(hw, 2, 10000, NULL);
+	InvalidateRect(hw, NULL, FALSE);
+}
+
+static void share_copy(void)
+{
+	IWICBitmap *pix;
+	HGLOBAL png = share_png(&pix);
+	HGLOBAL dib = pix ? share_dib(pix) : NULL;
+	if (pix) {
+		pix->Release();
+	}
+	bool ok = false;
+	if (png && OpenClipboard(hw)) {
+		EmptyClipboard();
+		ok = SetClipboardData(RegisterClipboardFormatW(L"PNG"), png) != NULL;
+		if (ok) {
+			png = NULL; // the clipboard owns it now
+		}
+		if (dib && SetClipboardData(CF_DIB, dib)) {
+			dib = NULL;
+			ok = true;
+		}
+		CloseClipboard();
+	}
+	GlobalFree(png);
+	GlobalFree(dib);
+	toast_path[0] = 0;
+	share_toast(ok ? L"Copied the card. Paste it into a post or a chat." : L"Could not copy the card");
+}
+
+static void share_save(void)
+{
+	IWICBitmap *pix;
+	HGLOBAL png = share_png(&pix);
+	if (pix) {
+		pix->Release();
+	}
+	static const GUID DOWNLOADS = { 0x374de290, 0x123f, 0x4565, { 0x91, 0x64, 0x39, 0xc4, 0x92, 0x5e, 0x46, 0x7b } };
+	wchar_t *dl = NULL, name[64], msg[200];
+	time_t a = share_k ? wb[0] : hb[0];
+	tm x = tm_of(a);
+	swprintf(name, 64, share_k ? L"dwell-week-of-%04d-%02d-%02d.png" : L"dwell-%04d-%02d-%02d.png", x.tm_year + 1900,
+		x.tm_mon + 1, x.tm_mday);
+	bool ok = false;
+	toast_path[0] = 0;
+	if (png && SUCCEEDED(SHGetKnownFolderPath(DOWNLOADS, 0, NULL, &dl))) {
+		swprintf(toast_path, MAX_PATH, L"%ls\\%ls", dl, name);
+		FILE *f = _wfopen(toast_path, L"wb");
+		void *p = GlobalLock(png);
+		if (f && p) {
+			SIZE_T n = GlobalSize(png);
+			ok = fwrite(p, 1, n, f) == n;
+		}
+		if (p) {
+			GlobalUnlock(png);
+		}
+		if (f) {
+			ok = fclose(f) == 0 && ok;
+		}
+	}
+	CoTaskMemFree(dl);
+	GlobalFree(png);
+	if (!ok) {
+		toast_path[0] = 0;
+	}
+	swprintf(msg, 200, ok ? L"Saved %ls to Downloads" : L"Could not save %ls to Downloads", name);
+	share_toast(msg);
+}
+
 // ---- input ----
 // Mouse and keys, the window procedure, then WinMain.
 
@@ -5357,6 +5795,16 @@ static void press(int id)
 		open_pop(POP_OTHER, 0);
 	} else if (id == 6) {
 		open_pop(POP_LIMITS, 0);
+	} else if (id == 8) {
+		share_open(view == V_TODAY ? 0 : 1);
+	} else if (id == 35 || id == 36) {
+		share_open(id - 35);
+	} else if (id == 37) {
+		share_copy();
+	} else if (id == 38) {
+		share_save();
+	} else if (id == 39) {
+		share_close();
 	} else if (id == 7) {
 		pop_on = false;
 		hov = -1;
@@ -5382,8 +5830,8 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
 	case WM_ERASEBKGND:
 		return 1;
 	case WM_SIZE:
-		if (rt) {
-			rt->Resize(D2D1::SizeU(LOWORD(lp), HIWORD(lp)));
+		if (hrt) {
+			hrt->Resize(D2D1::SizeU(LOWORD(lp), HIWORD(lp)));
 		}
 		InvalidateRect(w, NULL, FALSE);
 		return 0;
@@ -5446,7 +5894,7 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
 		}
 		break;
 	case WM_RBUTTONUP: {
-		if (cal_on) {
+		if (cal_on || share_on) {
 			return 0;
 		}
 		if (menu_on) { // a second right-click puts the menu away
@@ -5467,6 +5915,13 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
 				play(SND_CLICK);
 			}
 			press(id);
+		} else if (share_on) { // a click beside the card puts it away
+			float vx, vy;
+			to_page(GET_X_LPARAM(lp), GET_Y_LPARAM(lp), &vx, &vy);
+			if (vx < share_cx || vx >= share_cx + SCW || vy < share_cy || vy >= share_cy + SCH) {
+				play(SND_CLICK);
+				share_close();
+			}
 		} else if (menu_on || pop_on) { // a click beside the menu or a list puts it away
 			play(SND_CLICK);
 			if (menu_on) {
@@ -5495,7 +5950,21 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
 		}
 		return 0;
 	case WM_KEYDOWN:
-		if (wp == VK_ESCAPE && (menu_on || pop_on)) { // Esc closes the top thing first
+		if (share_on) { // the card takes the keys while it is open
+			if (wp == VK_ESCAPE) {
+				share_close();
+			} else if (wp == 'C' && GetKeyState(VK_CONTROL) < 0) {
+				share_copy();
+			} else if (wp == VK_LEFT || wp == VK_RIGHT) { // its day or week, one back or on
+				if (wp == VK_LEFT || cur_off() > 0) {
+					shift(wp == VK_LEFT ? -1 : 1);
+					reload();
+					InvalidateRect(w, NULL, FALSE);
+				}
+			} else if (wp == 'D') {
+				toggle_dusk();
+			}
+		} else if (wp == VK_ESCAPE && (menu_on || pop_on)) { // Esc closes the top thing first
 			if (menu_on) {
 				menu_on = false;
 			} else {
@@ -5516,6 +5985,8 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
 			set_view((int)(wp - '1'));
 		} else if (wp == 'D') {
 			toggle_dusk();
+		} else if (wp == 'S') {
+			share_open(view == V_TODAY ? 0 : 1);
 		} else if (wp == 'M') {
 			set_sound(!sound_on);
 		} else if (wp == VK_HOME) {

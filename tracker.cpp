@@ -2,6 +2,8 @@
 // viewer, and its menu sets starting at sign-in or quits. A hidden window receives the foreground-change
 // hook, lock/unlock and suspend/resume events; one 15s timer handles idle detection and
 // flushing. Finished sessions (exe, start, end) are buffered and written to SQLite in batches.
+// The running session is written too, at each flush, and its end moved along, so the viewer and
+// the browser popup count time as it passes rather than only after you switch apps.
 // Failed flushes, dropped sessions and unsaved sessions at exit go to tracker.log next to the db.
 // When daily limits are set (from the viewer), each flush also adds up today and sends one
 // Windows notification a day for each limit passed.
@@ -28,12 +30,14 @@ struct sess {
 	char name[NAMELEN];
 	long long st;
 	long long en;
+	long long wen; // end already in the db, written while it ran; 0 = not in the db yet
 };
 
 static sess buf[MAXBUF];
 static int n;
 static char cur[NAMELEN];
 static long long cur_st;
+static long long cur_wen; // end of the running session already in the db, 0 = not yet
 static bool active;
 static bool idle;
 static bool locked;
@@ -101,10 +105,43 @@ static void flush_failed(sqlite3 *db, const char *stage)
 	sqlite3_close(db); // also rolls back an open transaction
 }
 
-// Write buffered sessions in one transaction. The db is opened per flush so no cache stays resident.
+// Write one session: a new row, or the row written while it ran moved to its end (removed when
+// it came to nothing). A row that is gone is written again. Statements: insert, move, remove.
+static bool put_row(sqlite3_stmt **q, const char *name, long long st, long long wen, long long en)
+{
+	if (wen) {
+		sqlite3_stmt *u = en > st ? q[1] : q[2];
+		sqlite3_bind_text(u, 1, name, -1, SQLITE_STATIC);
+		sqlite3_bind_int64(u, 2, st);
+		sqlite3_bind_int64(u, 3, wen);
+		if (en > st) {
+			sqlite3_bind_int64(u, 4, en);
+		}
+		bool ok = sqlite3_step(u) == SQLITE_DONE;
+		int moved = sqlite3_changes(sqlite3_db_handle(u));
+		sqlite3_reset(u);
+		if (!ok || en <= st || moved > 0) {
+			return ok;
+		}
+	}
+	if (en <= st) {
+		return true;
+	}
+	sqlite3_bind_text(q[0], 1, name, -1, SQLITE_STATIC);
+	sqlite3_bind_int64(q[0], 2, st);
+	sqlite3_bind_int64(q[0], 3, en);
+	bool ok = sqlite3_step(q[0]) == SQLITE_DONE;
+	sqlite3_reset(q[0]);
+	return ok;
+}
+
+// Write buffered sessions, and the running one so far, in one transaction. The db is opened per
+// flush so no cache stays resident. Nothing buffered and nothing running: the db is not opened.
 static void flush()
 {
-	if (n == 0) {
+	long long now = time(NULL);
+	bool live = active && now > cur_st;
+	if (n == 0 && !live) {
 		return;
 	}
 	sqlite3 *db;
@@ -121,23 +158,36 @@ static void flush()
 		flush_failed(db, "begin");
 		return;
 	}
-	sqlite3_stmt *st;
-	if (sqlite3_prepare_v2(db, "INSERT INTO sessions VALUES(?,?,?)", -1, &st, 0) != SQLITE_OK) {
+	static const char *SQL[3] = {
+		"INSERT INTO sessions VALUES(?1,?2,?3)",
+		"UPDATE sessions SET end_time = ?4 WHERE end_time = ?3 AND start_time = ?2 AND exe = ?1",
+		"DELETE FROM sessions WHERE end_time = ?3 AND start_time = ?2 AND exe = ?1",
+	};
+	sqlite3_stmt *q[3] = {};
+	bool ok = true;
+	for (int i = 0; i < 3 && ok; i++) {
+		ok = sqlite3_prepare_v2(db, SQL[i], -1, &q[i], 0) == SQLITE_OK;
+	}
+	if (!ok) {
+		for (int i = 0; i < 3; i++) {
+			sqlite3_finalize(q[i]);
+		}
 		flush_failed(db, "prepare");
 		return;
 	}
-	for (int i = 0; i < n; i++) {
-		sqlite3_bind_text(st, 1, buf[i].name, -1, SQLITE_STATIC);
-		sqlite3_bind_int64(st, 2, buf[i].st);
-		sqlite3_bind_int64(st, 3, buf[i].en);
-		if (sqlite3_step(st) != SQLITE_DONE) {
-			sqlite3_finalize(st); // errmsg stays set for the log line
-			flush_failed(db, "insert");
-			return;
-		}
-		sqlite3_reset(st);
+	for (int i = 0; i < n && ok; i++) {
+		ok = put_row(q, buf[i].name, buf[i].st, buf[i].wen, buf[i].en);
 	}
-	sqlite3_finalize(st);
+	if (ok && live) {
+		ok = put_row(q, cur, cur_st, cur_wen, now);
+	}
+	for (int i = 0; i < 3; i++) {
+		sqlite3_finalize(q[i]); // errmsg stays set for the log line
+	}
+	if (!ok) {
+		flush_failed(db, "insert");
+		return;
+	}
 	if (sqlite3_exec(db, "COMMIT", 0, 0, 0) != SQLITE_OK) {
 		flush_failed(db, "commit");
 		return;
@@ -148,6 +198,9 @@ static void flush()
 	}
 	if (dropped > 0) {
 		logf("%d sessions were dropped while the buffer was full", dropped);
+	}
+	if (live) {
+		cur_wen = now;
 	}
 	n = 0;
 	fails = 0;
@@ -161,8 +214,10 @@ static void close_cur(long long end)
 		return;
 	}
 	active = false;
-	if (end <= cur_st) {
-		return;
+	long long wen = cur_wen;
+	cur_wen = 0;
+	if (end <= cur_st && !wen) {
+		return; // nothing to keep; a row written while it ran is removed at the next flush
 	}
 	if (n == MAXBUF) { // flush keeps failing, drop rather than grow
 		if (dropped == 0) {
@@ -174,6 +229,7 @@ static void close_cur(long long end)
 	strcpy_s(buf[n].name, NAMELEN, cur);
 	buf[n].st = cur_st;
 	buf[n].en = end;
+	buf[n].wen = wen;
 	n++;
 	// early flush only while flushes work: when the db is locked, each try blocks for the busy
 	// timeout, and retrying on every app switch would stall the hook; the timer keeps retrying
@@ -288,7 +344,7 @@ static void tray_menu(int x, int y)
 // ---- daily limits ----
 // Limits live in HKCU\Software\Dwell\Limits (dwell.h). Once a minute, after the flush, today's
 // time toward each is added up the way the viewer does it (sites split out, hidden apps left out)
-// from the db, the buffer and the running session. A limit passed gets one notification a day,
+// from the db, plus what of the buffer and the running session is not in it yet. A limit passed gets one notification a day,
 // remembered in HKCU\Software\Dwell\Notified. No limits set: one registry read, nothing else.
 
 static long long day0;
@@ -391,13 +447,18 @@ static void check_limits(long long now)
 		}
 		sqlite3_finalize(q);
 	}
-	for (int i = 0; i < n; i++) { // not written yet
-		if (buf[i].en > day0) {
-			split(buf[i].name, buf[i].st, buf[i].en, lim_row);
+	// not written yet: a session written while it ran is in the db up to wen, and only its rest counts
+	// here; a flush that failed left that row as it was. A buffered session that ended before wen
+	// overlaps its row; its shorter end is not in the db yet, so the row alone counts.
+	for (int i = 0; i < n; i++) {
+		long long from = buf[i].wen ? buf[i].wen : buf[i].st;
+		if (buf[i].en > day0 && buf[i].en > from) {
+			split(buf[i].name, from, buf[i].en, lim_row);
 		}
 	}
-	if (active && now > cur_st) {
-		split(cur, cur_st, now, lim_row);
+	long long from = cur_wen ? cur_wen : cur_st;
+	if (active && now > from) {
+		split(cur, from, now, lim_row);
 	}
 	web_free();
 	sqlite3_close(db);

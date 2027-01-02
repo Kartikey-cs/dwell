@@ -19,6 +19,8 @@ Nothing is sent anywhere.
   name shows how much is left, and Windows notifies you once on the day you pass it.
 - **Light and dusk themes**, with quiet click sounds you can turn off.
 - **CSV export** of the day, week, year or range you are looking at.
+- **Share cards.** A card of your day or week (the total, a chart, your top five apps and sites)
+  to screenshot, or to copy or save as an image for a post or a chat.
 - **Websites, optional.** With the extension, Dwell records the site in the active tab of the
   focused browser window only. Background tabs and other windows never count. Only the host name
   (such as `youtube.com`) is recorded, never the full address or page title. Click the extension
